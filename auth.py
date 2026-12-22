@@ -23,8 +23,8 @@ def init_db():
                 created_at TEXT DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        username = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "").strip()
-        password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+        username = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "admin").strip()
+        password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "yourpassword123")
         if username and password:
             exists = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
             if not exists:
