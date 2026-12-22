@@ -1,0 +1,73 @@
+import os
+import sqlite3
+import bcrypt
+from pathlib import Path
+
+DB_PATH = Path(__file__).parent / "data" / "users.db"
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+VALID_ROLES = {"admin", "hr", "finance", "employee"}
+
+def get_conn():
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    return conn
+
+def init_db():
+    with get_conn() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS users (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE NOT NULL,
+                password_hash BLOB NOT NULL,
+                role TEXT NOT NULL CHECK(role IN ('admin','hr','finance','employee')),
+                created_at TEXT DEFAULT CURRENT_TIMESTAMP
+            )
+        """)
+        username = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "").strip()
+        password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "")
+        if username and password:
+            exists = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchone()
+            if not exists:
+                hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())
+                conn.execute("INSERT INTO users(username,password_hash,role) VALUES(?,?,?)",
+                             (username, hashed, "admin"))
+
+def authenticate(username, password):
+    if not username or not password:
+        return None
+    with get_conn() as conn:
+        row = conn.execute("SELECT username,password_hash,role FROM users WHERE username=?",
+                           (username,)).fetchone()
+    if not row:
+        return None
+    try:
+        valid = bcrypt.checkpw(password.encode(), row["password_hash"])
+    except (ValueError, TypeError):
+        return None
+    if not valid:
+        return None
+    return {"username": row["username"], "role": row["role"]}
+
+def create_user(username, password, role):
+    if not username or len(username) < 3:
+        raise ValueError("Username must contain at least 3 characters.")
+    if len(password) < 12:
+        raise ValueError("Password must contain at least 12 characters.")
+    if role not in VALID_ROLES:
+        raise ValueError("Invalid role.")
+    hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())
+    try:
+        with get_conn() as conn:
+            conn.execute("INSERT INTO users(username,password_hash,role) VALUES(?,?,?)",
+                         (username, hashed, role))
+    except sqlite3.IntegrityError:
+        raise ValueError("That username already exists.")
+
+def list_users():
+    with get_conn() as conn:
+        rows = conn.execute("SELECT username,role,created_at FROM users ORDER BY username").fetchall()
+    return [dict(row) for row in rows]
+
+def delete_user(username):
+    with get_conn() as conn:
+        conn.execute("DELETE FROM users WHERE username=?", (username,))
