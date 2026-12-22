@@ -1,11 +1,48 @@
 import os
 import sqlite3
-import bcrypt
+import hashlib
+import secrets
+import importlib
 from pathlib import Path
+
+try:
+    bcrypt = importlib.import_module("bcrypt")
+except ImportError:
+    bcrypt = None
 
 DB_PATH = Path(__file__).parent / "data" / "users.db"
 DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 VALID_ROLES = {"admin", "hr", "finance", "employee"}
+
+
+def hash_password(password):
+    if bcrypt is not None:
+        return bcrypt.hashpw(password.encode(), bcrypt.gensalt())
+    salt = secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 600000).hex()
+    return f"pbkdf2_sha256${salt}${digest}".encode()
+
+
+def verify_password(password, password_hash):
+    if isinstance(password_hash, memoryview):
+        password_hash = password_hash.tobytes()
+    if isinstance(password_hash, bytes):
+        value = password_hash.decode("ascii", errors="ignore")
+        if value.startswith("pbkdf2_sha256$"):
+            try:
+                _, salt, expected = value.split("$", 2)
+                actual = hashlib.pbkdf2_hmac(
+                    "sha256", password.encode(), salt.encode(), 600000
+                ).hex()
+                return secrets.compare_digest(actual, expected)
+            except (ValueError, UnicodeEncodeError):
+                return False
+        if bcrypt is not None:
+            try:
+                return bcrypt.checkpw(password.encode(), password_hash)
+            except (ValueError, TypeError):
+                return False
+    return False
 
 def get_conn():
     conn = sqlite3.connect(DB_PATH)
@@ -31,6 +68,7 @@ def init_db():
                 hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())
                 conn.execute("INSERT INTO users(username,password_hash,role) VALUES(?,?,?)",
                              (username, hashed, "admin"))
+                
 
 def authenticate(username, password):
     if not username or not password:
